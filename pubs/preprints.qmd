@@ -21,6 +21,26 @@ MY_ORCID <- "0000-0003-0205-7353"
 ## This automatically finds preprints from PsyArXiv, bioRxiv, and other preprint servers
 preprints <- get_preprints_openalex(MY_ORCID)
 
+## Add preprints from the CV's preprints.bib that OpenAlex does not list as
+## preprints (e.g. Zenodo records typed as "conference-abstract")
+bibfile <- "../../org/cv/data/bib/preprints.bib"
+if(fs::is_file(bibfile) && nrow(bib2df::bib2df(bibfile)) > 0){
+  norm_doi <- function(x) tolower(str_remove(x, "^https?://(dx\\.)?doi\\.org/"))
+  bib2df::bib2df(bibfile, separate_names = T) %>%
+    transmute(title = str_replace_all(strip_curly_braces(TITLE), fixed("\\&"), "&"),
+              doi = DOI,
+              date = as.Date(DATE),
+              authors = map(AUTHOR, ~.x %>%
+                              transmute(family_name = strip_curly_braces(last_name),
+                                        given_name = strip_curly_braces(first_name))),
+              link = coalesce(URL, paste0("https://doi.org/", DOI)),
+              source = coalesce(EPRINTTYPE, "Preprint"),
+              status = "submitted") %>%
+    filter(!(norm_doi(doi) %in% norm_doi(preprints$doi)),
+           !(tolower(title) %in% tolower(preprints$title))) -> preprints.bib
+  preprints <- bind_rows(preprints, preprints.bib)
+}
+
 # Build citation strings
 preprints$citation <- ""
 if(nrow(preprints) > 0) {
@@ -37,7 +57,18 @@ if(nrow(preprints) > 0) {
         sprintf("**%s**", latexauth),
         as.character(latexauth)
       )
-      latexauth <- glue_collapse(latexauth, sep = ", ", last = " & ")
+      if(length(latexauth) > 20){
+        # long author lists: keep first, highlighted and last author
+        keep <- sort(unique(c(1, which(startsWith(latexauth, "**")), length(latexauth))))
+        shown <- c()
+        for(k in seq_along(keep)){
+          if(k > 1 && keep[k] > keep[k-1] + 1) shown <- c(shown, "...")
+          shown <- c(shown, latexauth[keep[k]])
+        }
+        latexauth <- paste(shown, collapse = ", ")
+      } else {
+        latexauth <- glue_collapse(latexauth, sep = ", ", last = " & ")
+      }
     }
     ref <- with(preprints[i,], glue("{latexauth} ({date}). {title}. [{source}]({link})"))
     preprints$citation[i] <- ref
