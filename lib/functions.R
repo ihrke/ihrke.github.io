@@ -139,6 +139,15 @@ strip_curly_braces <- function(x){
   return(x)
 }
 
+# Split "Last, First" author strings from bib2df(). Unlike bib2df's
+# separate_names=T, this keeps surnames of several words ("Moe Bersås") intact.
+parse_bib_authors <- function(authors){
+  authors <- str_trim(unlist(str_split(authors, "\\s+and\\s+")))
+  tibble(last_name = str_trim(str_remove(authors, ",.*$")),
+         first_name = if_else(str_detect(authors, ","),
+                              str_trim(str_remove(authors, "^[^,]*,")), ""))
+}
+
 get_citation_info_dimensions <- function(dois){
   map_df(dois, function(doi){
     r=GET(glue("http://metrics-api.dimensions.ai/doi/{doi}"))

@@ -30,7 +30,8 @@ print.impact=F
 # order/filter
 #preprints %>% filter(unpublished, str_detect(link, "psyarxiv")) %>% arrange(desc(date)) %>% ungroup -> preprints
 
-bib2df("../org/cv/data/bib/psyarxiv.bib", separate_names = T) |> 
+bib2df("../org/cv/data/bib/psyarxiv.bib") |> 
+      mutate(AUTHOR=map(AUTHOR, parse_bib_authors)) |> 
       select(authors=AUTHOR, pages=PAGES, title=TITLE, year=YEAR, 
            link=URL, vol=VOLUME, num=NUMBER, month=MONTH, date=DATE) %>% 
     extract(date, c("year","month","day"), regex = "([0-9]+)-?([0-9]?[0-9]?)-?([0-9]?[0-9]?)") %>%
@@ -50,7 +51,8 @@ bib2df("../org/cv/data/bib/psyarxiv.bib", separate_names = T) |>
 # skip if empty 
 if(fs::is_file("../org/cv/data/bib/preprints.bib") & dim(bib2df("../org/cv/data/bib/preprints.bib"))[1]>0){
   
-  bib2df("../org/cv/data/bib/preprints.bib", separate_names = T) %>%
+  bib2df("../org/cv/data/bib/preprints.bib") %>%
+    mutate(AUTHOR=map(AUTHOR, parse_bib_authors)) %>%
     select(authors=AUTHOR, pages=PAGES, title=TITLE, year=YEAR, 
            doi=DOI, link=URL, vol=VOLUME, num=NUMBER, month=MONTH, date=DATE) %>% 
     extract(date, c("year","month","day"), regex = "([0-9]+)-?([0-9]?[0-9]?)-?([0-9]?[0-9]?)") %>%

@@ -21,24 +21,30 @@ MY_ORCID <- "0000-0003-0205-7353"
 ## This automatically finds preprints from PsyArXiv, bioRxiv, and other preprint servers
 preprints <- get_preprints_openalex(MY_ORCID)
 
-## Add preprints from the CV's preprints.bib that OpenAlex does not list as
-## preprints (e.g. Zenodo records typed as "conference-abstract")
-bibfile <- "../../org/cv/data/bib/preprints.bib"
-if(fs::is_file(bibfile) && nrow(bib2df::bib2df(bibfile)) > 0){
-  norm_doi <- function(x) tolower(str_remove(x, "^https?://(dx\\.)?doi\\.org/"))
-  bib2df::bib2df(bibfile, separate_names = T) %>%
+## Add the current preprints from the CV's bib files: new ones are not in OpenAlex
+## yet, and others are not listed there as preprints (e.g. Zenodo records typed as
+## "conference-abstract"). If both have a preprint, the CV's entry is used.
+norm_doi <- function(x) tolower(str_remove(x, "^https?://(dx\\.)?doi\\.org/"))
+norm_title <- function(x) str_remove_all(tolower(x), "[^[:alnum:]]")
+
+for(bibfile in c("../../org/cv/data/bib/psyarxiv.bib", "../../org/cv/data/bib/preprints.bib")){
+  if(!fs::is_file(bibfile)) next
+  bib <- bib2df::bib2df(bibfile)
+  if(nrow(bib) == 0) next
+  bib %>%
     transmute(title = str_replace_all(strip_curly_braces(TITLE), fixed("\\&"), "&"),
               doi = DOI,
               date = as.Date(DATE),
-              authors = map(AUTHOR, ~.x %>%
+              authors = map(AUTHOR, ~parse_bib_authors(.x) %>%
                               transmute(family_name = strip_curly_braces(last_name),
                                         given_name = strip_curly_braces(first_name))),
               link = coalesce(URL, paste0("https://doi.org/", DOI)),
               source = coalesce(EPRINTTYPE, "Preprint"),
-              status = "submitted") %>%
-    filter(!(norm_doi(doi) %in% norm_doi(preprints$doi)),
-           !(tolower(title) %in% tolower(preprints$title))) -> preprints.bib
-  preprints <- bind_rows(preprints, preprints.bib)
+              status = "submitted") -> preprints.bib
+  preprints %>%
+    filter(!(norm_doi(doi) %in% norm_doi(preprints.bib$doi)),
+           !(norm_title(title) %in% norm_title(preprints.bib$title))) %>%
+    bind_rows(preprints.bib) -> preprints
 }
 
 # Build citation strings
