@@ -9,29 +9,16 @@ library(tidyverse)
 library(lubridate)
 library(glue)
 library(DT)
-library(openalexR)
 source("../lib/functions.R")
-
-# Your ORCID
-MY_ORCID <- "0000-0003-0205-7353"
 ```
 
 ```{r, cache=F, include=FALSE}
-## Fetch all preprints from OpenAlex by ORCID
-## This automatically finds preprints from PsyArXiv, bioRxiv, and other preprint servers
-preprints <- get_preprints_openalex(MY_ORCID)
+## Same sources as the CV: PsyArXiv, plus the CV's preprints.bib for other servers
+preprints <- get_preprints_psyarxiv()
 
-## Add the current preprints from the CV's bib files: new ones are not in OpenAlex
-## yet, and others are not listed there as preprints (e.g. Zenodo records typed as
-## "conference-abstract"). If both have a preprint, the CV's entry is used.
-norm_doi <- function(x) tolower(str_remove(x, "^https?://(dx\\.)?doi\\.org/"))
-norm_title <- function(x) str_remove_all(tolower(x), "[^[:alnum:]]")
-
-for(bibfile in c("../../org/cv/data/bib/psyarxiv.bib", "../../org/cv/data/bib/preprints.bib")){
-  if(!fs::is_file(bibfile)) next
-  bib <- bib2df::bib2df(bibfile)
-  if(nrow(bib) == 0) next
-  bib %>%
+bibfile <- "../../org/cv/data/bib/preprints.bib"
+if(fs::is_file(bibfile) && nrow(bib2df::bib2df(bibfile)) > 0){
+  bib2df::bib2df(bibfile) %>%
     transmute(title = str_replace_all(strip_curly_braces(TITLE), fixed("\\&"), "&"),
               doi = DOI,
               date = as.Date(DATE),
@@ -40,11 +27,8 @@ for(bibfile in c("../../org/cv/data/bib/psyarxiv.bib", "../../org/cv/data/bib/pr
                                         given_name = strip_curly_braces(first_name))),
               link = coalesce(URL, paste0("https://doi.org/", DOI)),
               source = coalesce(EPRINTTYPE, "Preprint"),
-              status = "submitted") -> preprints.bib
-  preprints %>%
-    filter(!(norm_doi(doi) %in% norm_doi(preprints.bib$doi)),
-           !(norm_title(title) %in% norm_title(preprints.bib$title))) %>%
-    bind_rows(preprints.bib) -> preprints
+              published_doi = NA_character_) %>%
+    bind_rows(preprints, .) -> preprints
 }
 
 # Build citation strings
@@ -85,7 +69,7 @@ preprints %>% arrange(desc(date)) -> preprints
 ```
 
 
-This is a list of all preprints published by my group, so far. The preprints for which the status is "published" all have a corresponding publication on my [publication list](/publications.qmd).
+This is a list of all preprints published by my group, so far. Where a preprint has since been published, the journal article is linked under "Published as"; these articles are also on my [publication list](/publications.qmd).
 
 ```{r, echo=F, results='asis'}
 #| column: screen-inset-shaded
@@ -96,10 +80,12 @@ mdtohtml <- function(x){
 }
 
 d <- preprints %>%
-  select(date, citation, source, link) %>%
+  mutate(published = if_else(is.na(published_doi), "",
+                             sprintf("[%s](https://doi.org/%s)", published_doi, published_doi))) %>%
+  select(date, citation, published, source) %>%
   mutate(
-    link = mdtohtml(sprintf("[link](%s)", link)),
+    published = mdtohtml(published),
     citation = mdtohtml(citation)
   )
-DT::datatable(d, escape = F, colnames = c("Date", "Citation", "Source", "Link"))
+DT::datatable(d, escape = F, colnames = c("Date", "Citation", "Published as", "Source"))
 ```

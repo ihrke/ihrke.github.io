@@ -1,63 +1,34 @@
-get_preprints_openalex <- function(orcid) {
-  # Fetch all works by this ORCID that are preprints
-  works <- openalexR::oa_fetch(
-    entity = "works",
-    author.orcid = orcid,
-    type = "preprint"
-  )
-
-  if (is.null(works) || nrow(works) == 0) {
-    return(tibble(
-      title = character(),
-      doi = character(),
-      date = as.Date(character()),
-      authors = list(),
-      link = character(),
-      source = character(),
-      status = character()
-    ))
+# All preprints of an author on PsyArXiv, including those published since.
+# Same source as update_psyarxiv.py in the CV repo. Stops on errors, so that a
+# failed request does not publish an empty page.
+get_preprints_psyarxiv <- function(author_name="Matthias Mittner", author_id="osf:dwha7"){
+  base <- "https://www.psyarxiv.org"
+  url <- paste0(base, "/api/v1/preprints?per_page=100&q=",
+                URLencode(sprintf('author:"%s"', author_name), reserved=TRUE))
+  results <- list()
+  while(!is.null(url)){
+    r <- httr::GET(url, httr::timeout(30))
+    httr::stop_for_status(r)
+    page <- jsonlite::fromJSON(httr::content(r, as="text", encoding="UTF-8"), simplifyVector=FALSE)
+    results <- c(results, page$results)
+    nxt <- page$links[["next"]]
+    url <- if(is.null(nxt)) NULL else paste0(base, nxt)
   }
+  results <- keep(results, function(p){
+    !identical(p$state, "withdrawn") && some(p$authors, ~identical(.x$id, author_id))
+  })
+  if(length(results) == 0) stop("No preprints found on PsyArXiv")
 
-  # Process works into the expected format
-  # Column names from openalexR: landing_page_url, source_display_name, authorships
-
-  works %>%
-    mutate(
-      title = display_name,
-      date = as.Date(publication_date),
-      link = coalesce(landing_page_url, oa_url, paste0("https://doi.org/", doi)),
-      # Determine source from URL if source_display_name is NA
-      source = case_when(
-        !is.na(source_display_name) ~ source_display_name,
-        str_detect(link, "psyarxiv|osf\\.io") ~ "PsyArXiv",
-        str_detect(link, "biorxiv") ~ "bioRxiv",
-        str_detect(link, "medrxiv") ~ "medRxiv",
-        str_detect(link, "arxiv\\.org") ~ "arXiv",
-        TRUE ~ "Preprint"
-      ),
-      status = "submitted",
-      # Convert author info to expected format
-      authors = map(authorships, function(auth_list) {
-        if (is.null(auth_list) || nrow(auth_list) == 0) {
-          return(tibble(family_name = character(), given_name = character()))
-        }
-        auth_list %>%
-          mutate(
-            # Split "First Last" format from display_name
-            name_parts = str_split(display_name, "\\s+"),
-            given_name = map_chr(name_parts, ~paste(.x[-length(.x)], collapse = " ")),
-            family_name = map_chr(name_parts, ~.x[length(.x)])
-          ) %>%
-          select(family_name, given_name)
-      })
-    ) %>%
-    select(title, doi, date, authors, link, source, status) %>%
-    # Keep only the most recent version of each preprint (by title)
-    arrange(desc(date)) %>%
-    group_by(title) %>%
-    slice(1) %>%
-    ungroup() %>%
-    arrange(desc(date))
+  map_dfr(results, function(p) tibble(
+    title = p$title,
+    doi = p$doi %||% NA_character_,
+    date = as.Date(p$firstPostedAt),
+    authors = list(tibble(family_name = str_remove(map_chr(p$authors, ~.x$familyName %||% ""), ",? PhD$"),
+                          given_name = map_chr(p$authors, ~.x$givenName %||% ""))),
+    link = sprintf("%s/preprint/%s", base, p$id),
+    source = "PsyArXiv",
+    published_doi = p$publicationDoi %||% NA_character_
+  ))
 }
 
 get_my_osf_preprints <- function(){
